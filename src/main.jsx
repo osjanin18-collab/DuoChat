@@ -1,20 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Bell, CheckCheck, Cloud, Copy, Download, FileText, LogOut, Menu, MessageCircle, Mic, Moon, PanelLeftClose, Paperclip, Send, Shield, Sparkles, Square, Trash2, UserRound, X } from 'lucide-react';
+import { Bell, CheckCheck, Cloud, Copy, Download, FileText, LogOut, Menu, MessageCircle, Mic, Moon, Phone, PhoneCall, PhoneOff, PanelLeftClose, Paperclip, Send, Shield, Sparkles, Square, Trash2, UserRound, X } from 'lucide-react';
 import {
+  addCallCandidate,
   clearFirebaseConfig,
   connectFirebase,
+  createCallOffer,
   deleteMessage,
   getFirebaseErrorHint,
   getSavedFirebaseConfig,
+  endCall,
   saveFirebaseConfig,
   sendMessage,
+  setCallAnswer,
   setTyping,
+  subscribeCall,
+  subscribeCallCandidates,
   subscribeToRoom,
   subscribeTyping,
   uploadChatFile,
 } from './firebase';
 import './styles.css';
+
+const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
 const emptyConfig = {
   apiKey: '',
@@ -54,11 +62,17 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 920);
   const [recording, setRecording] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState(() => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission));
+  const [call, setCall] = useState(null);
+  const [callState, setCallState] = useState('idle');
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
   const seenMessagesRef = useRef(new Set());
+  const peerRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const remoteAudioRef = useRef(null);
+  const candidateUnsubscribeRef = useRef(null);
   const roomId = useMemo(() => makeRoomId(roomInput), [roomInput]);
 
   useEffect(() => {
@@ -87,6 +101,17 @@ function App() {
       unsubMessages();
       unsubTyping();
     };
+  }, [cloud, roomId]);
+
+  useEffect(() => {
+    if (!cloud?.db) return undefined;
+    return subscribeCall(cloud.db, roomId, (nextCall) => {
+      setCall(nextCall);
+      if (!nextCall || nextCall.status === 'ended') {
+        setCallState('idle');
+        closePeerConnection();
+      }
+    });
   }, [cloud, roomId]);
 
   useEffect(() => {
@@ -182,7 +207,8 @@ function App() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+      const options = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : MediaRecorder.isTypeSupported('audio/mp4') ? { mimeType: 'audio/mp4' } : undefined;
+      const recorder = new MediaRecorder(stream, options);
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunksRef.current.push(event.data);
@@ -191,7 +217,8 @@ function App() {
         stream.getTracks().forEach((track) => track.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         if (blob.size === 0) return;
-        const file = new File([blob], `voice-${Date.now()}.webm`, { type: blob.type });
+        const extension = blob.type.includes('mp4') ? 'mp4' : 'webm';
+        const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
         setUploading(true);
         try {
           const uploaded = await uploadChatFile(cloud.storage, roomId, file, 'voice');
@@ -224,6 +251,111 @@ function App() {
   function stopRecording() {
     mediaRecorderRef.current?.stop();
     setRecording(false);
+  }
+
+  async function getAudioStream() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    localStreamRef.current = stream;
+    return stream;
+  }
+
+  function createPeerConnection(candidateSide) {
+    const peer = new RTCPeerConnection(rtcConfig);
+    peer.onicecandidate = (event) => {
+      if (event.candidate && cloud?.db) {
+        addCallCandidate(cloud.db, roomId, candidateSide, event.candidate.toJSON()).catch(() => {});
+      }
+    };
+    peer.ontrack = (event) => {
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = event.streams[0];
+        remoteAudioRef.current.play().catch(() => {});
+      }
+    };
+    peerRef.current = peer;
+    return peer;
+  }
+
+  function closePeerConnection() {
+    candidateUnsubscribeRef.current?.();
+    candidateUnsubscribeRef.current = null;
+    peerRef.current?.close();
+    peerRef.current = null;
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
+  }
+
+  async function startCall() {
+    if (!cloud?.db || !cloud?.auth?.currentUser) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+      setStatus('Аудиозвонки не поддерживаются этим браузером');
+      return;
+    }
+    try {
+      setCallState('calling');
+      const stream = await getAudioStream();
+      const peer = createPeerConnection('callerCandidates');
+      stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+      candidateUnsubscribeRef.current = subscribeCallCandidates(cloud.db, roomId, 'answerCandidates', (candidate) => {
+        peer.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      });
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      await createCallOffer(cloud.db, roomId, {
+        callerUid: cloud.auth.currentUser.uid,
+        callerName: name.trim() || 'Без имени',
+        offer: { type: offer.type, sdp: offer.sdp },
+      });
+      setStatus('Звоним собеседнику…');
+    } catch (error) {
+      setCallState('idle');
+      closePeerConnection();
+      setStatus(`Не удалось начать звонок: ${error.message}`);
+    }
+  }
+
+  async function answerCall() {
+    if (!call?.offer || !cloud?.db || !cloud?.auth?.currentUser) return;
+    try {
+      setCallState('active');
+      const stream = await getAudioStream();
+      const peer = createPeerConnection('answerCandidates');
+      stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+      candidateUnsubscribeRef.current = subscribeCallCandidates(cloud.db, roomId, 'callerCandidates', (candidate) => {
+        peer.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      });
+      await peer.setRemoteDescription(new RTCSessionDescription(call.offer));
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      await setCallAnswer(cloud.db, roomId, {
+        answer: { type: answer.type, sdp: answer.sdp },
+        answerUid: cloud.auth.currentUser.uid,
+        answerName: name.trim() || 'Без имени',
+      });
+      setStatus('Звонок активен');
+    } catch (error) {
+      setCallState('idle');
+      closePeerConnection();
+      setStatus(`Не удалось ответить: ${error.message}`);
+    }
+  }
+
+  useEffect(() => {
+    if (!call?.answer || call.callerUid !== me || !peerRef.current) return;
+    peerRef.current.setRemoteDescription(new RTCSessionDescription(call.answer)).then(() => {
+      setCallState('active');
+      setStatus('Звонок активен');
+    }).catch((error) => setStatus(`Ошибка звонка: ${error.message}`));
+  }, [call, me]);
+
+  async function hangUpCall() {
+    if (cloud?.db && cloud?.auth?.currentUser) {
+      await endCall(cloud.db, roomId, cloud.auth.currentUser.uid).catch(() => {});
+    }
+    setCallState('idle');
+    closePeerConnection();
+    setStatus('Звонок завершён');
   }
 
   function copyInvite() {
@@ -277,6 +409,17 @@ function App() {
         <div className="avatar">DC</div>
         <div><h2>Комната: {roomId}</h2><p>{otherTyping ? `${otherTyping} печатает…` : uploading ? 'Загрузка файла…' : 'Realtime-чат, файлы, голосовые и уведомления'}</p></div>
       </header>
+      <div className="call-panel">
+        <audio ref={remoteAudioRef} autoPlay playsInline />
+        {call?.status === 'ringing' && call.callerUid !== me && <span><PhoneCall size={16} /> Входящий звонок от {call.callerName || 'собеседника'}</span>}
+        {callState === 'calling' && <span><Phone size={16} /> Исходящий звонок…</span>}
+        {callState === 'active' && <span><PhoneCall size={16} /> Звонок активен</span>}
+        <div className="call-actions">
+          {callState === 'idle' && (!call || call.status === 'ended') && <button onClick={startCall} type="button"><Phone size={16} /> Позвонить</button>}
+          {call?.status === 'ringing' && call.callerUid !== me && callState === 'idle' && <button onClick={answerCall} type="button"><PhoneCall size={16} /> Ответить</button>}
+          {(callState === 'calling' || callState === 'active' || call?.status === 'ringing') && <button className="danger" onClick={hangUpCall} type="button"><PhoneOff size={16} /> Сброс</button>}
+        </div>
+      </div>
       <div className="messages">
         {messages.map((message) => {
           const mine = message.uid === me;

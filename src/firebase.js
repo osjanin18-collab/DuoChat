@@ -118,3 +118,54 @@ export function subscribeTyping(db, roomId, onTyping) {
 export function deleteMessage(db, roomId, messageId) {
   return deleteDoc(doc(db, 'duoRooms', roomId, 'messages', messageId));
 }
+
+
+export function getCallDoc(db, roomId) {
+  return doc(db, 'duoRooms', roomId, 'call', 'current');
+}
+
+export function subscribeCall(db, roomId, onCall) {
+  return onSnapshot(getCallDoc(db, roomId), (snapshot) => {
+    onCall(snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null);
+  });
+}
+
+export function createCallOffer(db, roomId, payload) {
+  return setDoc(getCallDoc(db, roomId), {
+    ...payload,
+    status: 'ringing',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function setCallAnswer(db, roomId, payload) {
+  return setDoc(getCallDoc(db, roomId), {
+    ...payload,
+    status: 'active',
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+
+export function endCall(db, roomId, uid) {
+  return setDoc(getCallDoc(db, roomId), {
+    status: 'ended',
+    endedBy: uid,
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+
+export function addCallCandidate(db, roomId, side, candidate) {
+  return addDoc(collection(db, 'duoRooms', roomId, 'call', 'current', side), {
+    candidate,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function subscribeCallCandidates(db, roomId, side, onCandidate) {
+  return onSnapshot(collection(db, 'duoRooms', roomId, 'call', 'current', side), (snapshot) => {
+    snapshot.docChanges().forEach((change) => {
+      if (change.type === 'added') onCandidate(change.doc.data().candidate);
+    });
+  });
+}
