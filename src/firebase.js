@@ -1,0 +1,88 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+
+const STORAGE_KEY = 'duochat.firebaseConfig';
+
+export function getSavedFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveFirebaseConfig(config) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+}
+
+export function clearFirebaseConfig() {
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+export async function connectFirebase(config) {
+  const app = initializeApp(config);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  await new Promise((resolve, reject) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        unsubscribe();
+        resolve(user);
+      }
+    }, reject);
+    signInAnonymously(auth).catch(reject);
+  });
+
+  return { app, auth, db };
+}
+
+export function subscribeToRoom(db, roomId, onMessages, onError) {
+  const messagesQuery = query(
+    collection(db, 'duoRooms', roomId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(200),
+  );
+
+  return onSnapshot(messagesQuery, (snapshot) => {
+    onMessages(snapshot.docs.map((messageDoc) => ({ id: messageDoc.id, ...messageDoc.data() })));
+  }, onError);
+}
+
+export function sendMessage(db, roomId, message) {
+  return addDoc(collection(db, 'duoRooms', roomId, 'messages'), {
+    ...message,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function setTyping(db, roomId, uid, payload) {
+  return setDoc(doc(db, 'duoRooms', roomId, 'typing', uid), {
+    ...payload,
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+
+export function subscribeTyping(db, roomId, onTyping) {
+  return onSnapshot(collection(db, 'duoRooms', roomId, 'typing'), (snapshot) => {
+    onTyping(snapshot.docs.map((typingDoc) => ({ id: typingDoc.id, ...typingDoc.data() })));
+  });
+}
+
+export function deleteMessage(db, roomId, messageId) {
+  return deleteDoc(doc(db, 'duoRooms', roomId, 'messages', messageId));
+}
