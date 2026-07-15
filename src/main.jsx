@@ -74,6 +74,7 @@ function App() {
   const remoteAudioRef = useRef(null);
   const candidateUnsubscribeRef = useRef(null);
   const roomId = useMemo(() => makeRoomId(roomInput), [roomInput]);
+  const me = cloud?.auth?.currentUser?.uid;
 
   useEffect(() => {
     localStorage.setItem('duochat.name', name);
@@ -364,7 +365,6 @@ function App() {
     setStatus('Ссылка на комнату скопирована');
   }
 
-  const me = cloud?.auth?.currentUser?.uid;
   const otherTyping = typing.filter((item) => item.id !== me && item.isTyping).map((item) => item.name).join(', ');
 
   if (!cloud) {
