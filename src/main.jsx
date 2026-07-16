@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CheckCheck, Cloud, Copy, LogOut, MessageCircle, Moon, Paperclip, Send, Shield, Sparkles, Trash2, UserRound } from 'lucide-react';
+import { CheckCheck, Cloud, Copy, LogOut, MessageCircle, Moon, Send, Shield, Sparkles, Trash2, UserRound } from 'lucide-react';
 import {
   clearFirebaseConfig,
   connectFirebase,
@@ -116,7 +116,7 @@ function App() {
       <section className="hero-card">
         <div className="logo"><MessageCircle /><span>DuoChat</span></div>
         <h1>Красивый браузерный мессенджер на двоих</h1>
-        <p>Работает через бесплатный тариф Firebase: анонимный вход, Firestore realtime-сообщения и отдельная приватная комната по коду.</p>
+        <p>Работает через бесплатный тариф Firebase: анонимный вход, Firestore realtime-сообщения и отдельная приватная ком[...]
         <div className="feature-grid">
           <span><Cloud /> Облако</span><span><Shield /> Код комнаты</span><span><Sparkles /> Telegram-style UI</span>
         </div>
@@ -125,7 +125,7 @@ function App() {
         <h2>Firebase config</h2>
         <p>Создайте бесплатный проект Firebase, включите Authentication → Anonymous и Firestore Database, затем вставьте web app config.</p>
         <div className="fields">
-          {Object.keys(emptyConfig).map((field) => <label key={field}>{field}<input value={config[field]} onChange={(e) => setConfig({ ...config, [field]: e.target.value })} placeholder={field} required /></label>)}
+          {Object.keys(emptyConfig).map((field) => <label key={field}>{field}<input value={config[field]} onChange={(e) => setConfig({ ...config, [field]: e.target.value })} placeholder={field} r[...]
         </div>
         <label>Ваше имя<input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>Код комнаты<input value={roomInput} onChange={(e) => setRoomInput(e.target.value)} /></label>
@@ -146,20 +146,19 @@ function App() {
       <div className="hint"><Moon /> Данные хранятся в вашем Firebase-проекте. Правила доступа настройте под свои нужды.</div>
     </aside>
     <section className="chat-card">
-      <header className="chat-header"><div className="avatar">DC</div><div><h2>Комната: {roomId}</h2><p>{otherTyping ? `${otherTyping} печатает…` : 'Realtime-чат для двух собеседников'}</p></div></header>
+      <header className="chat-header"><div className="avatar">DC</div><div><h2>Комната: {roomId}</h2><p>{otherTyping ? `${otherTyping} печатает…` : 'Realtime-чат для дву[...]
       <div className="messages">
         {messages.map((message) => {
           const mine = message.uid === me;
           return <article className={`bubble ${mine ? 'mine' : ''}`} key={message.id}>
             <div className="bubble-top"><strong>{message.authorName}</strong><span>{timeLabel(message.createdAt)}</span></div>
             <p>{message.text}</p>
-            <div className="bubble-actions"><CheckCheck size={15} />{mine && <button aria-label="Удалить" onClick={() => deleteMessage(cloud.db, roomId, message.id)}><Trash2 size={14} /></button>}</div>
+            <div className="bubble-actions"><CheckCheck size={15} />{mine && <button aria-label="Удалить" onClick={() => deleteMessage(cloud.db, roomId, message.id)}><Trash2 size={14} /></[...]
           </article>;
         })}
         <div ref={bottomRef} />
       </div>
       <form className="composer" onSubmit={handleSend}>
-        <button type="button" aria-label="Вложение"><Paperclip /></button>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Напишите сообщение…" />
         <button type="submit"><Send /></button>
       </form>
